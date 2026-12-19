@@ -25,7 +25,7 @@ from .scanner import scan
 from .xml_reader import read_xml
 from .xml_writer import write_xml
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "ItlDocument",
