@@ -239,6 +239,16 @@ def test_add_track_reuses_album_and_artist_ignoring_case():
     _check_add(raw, _new(artist="Otro", album="Distinto"), "00000000000000C2", 1, 1)
 
 
+def test_add_tracks_to_an_empty_library():
+    doc = ItlDocument(itl_bytes(Library(date=D0)))
+    added = [doc.add_track(_new(location=rf"C:\M\{i}.mp3", name=f"N{i}", artist=a, album=None))
+             for i, a in enumerate(("Uno", "UNO", None, None))]
+    lib = read_itl_bytes(doc.to_bytes())
+    assert lib.tracks == added and [p.track_ids for p in lib.playlists if p.master] == [[t.track_id for t in added]]
+    itl = parse_itl(doc.to_bytes())
+    assert len(itl.section(C.SEC_ARTISTS).items("hiim")) == 3  # tracks without artist are never merged
+
+
 def test_add_track_rejects_duplicates_and_special_playlists():
     doc = ItlDocument(_raw())
     added = doc.add_track(_new())

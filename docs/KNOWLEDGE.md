@@ -148,6 +148,12 @@ when 0x01 (mirrors track rating vs "Rating Computed"). All checked: 0 mismatches
   byte-identical for sample, live copy and oracle), edits only the touched hpim (name hohm, hptm list, parent
   pid; kept items keep their bytes), appends new hpim built like the writer's, recomputes lengths/counts and
   hdfm 0x48 in both headers. New ids = max over all ids in the file + 1. No edits ⇒ original bytes returned.
+- **`ItlDocument.add_track`**: appends one htim (plus a haim/hiim only if no track shares the album or album artist,
+  compared case-insensitively: iTunes keeps "HI-LO" and "Hi-Lo" in one hiim) and one hptm in the master, kind 4 and
+  kind 65 playlists. Track count 0x44, album count 0x4C and artist count 0x54 are updated in both headers.
+  String-pool ids have gaps in real libraries, so a new string takes max + 1, not len + 1. Tracks without any
+  artist each have their own nameless hiim. Other smart playlists are left for iTunes to re-evaluate.
+  Checked by round trip on a real 12.13.12 library (2220 tracks); opening the result in iTunes is not confirmed yet.
 - `write_itl` refuses to write into `~/Music/iTunes` (override env `PYTUNESLIB_ALLOW_LIVE=1`).
 - Verified: synthetic Library and full sample → itl_bytes → read_itl round-trip with 0 diffs.
 

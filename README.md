@@ -111,8 +111,7 @@ Pass `music_folder=lib.music_folder` when rewriting a library you read, so the M
 ```python
 from pathlib import Path
 
-from pytuneslib import ItlDocument
-from pytuneslib.scanner import scan_file
+from pytuneslib import ItlDocument, scan_file
 
 doc = ItlDocument.open("D:/MyLib/iTunes Library.itl")
 lib = doc.library  # read-only Library view of the current state
@@ -125,11 +124,19 @@ doc.update_playlist(mix.persistent_id, name="Friday mix", track_ids=techno[:30])
 doc.update_playlist(mix.persistent_id, parent=None)        # move to the top level
 doc.remove_playlist(folder.persistent_id)                   # recursive=True for non-empty folders
 
-track = scan_file(Path("D:/Music/new.mp3"), 0)               # from pytuneslib.scanner
-doc.add_track(track, playlists=[mix.persistent_id])         # fails if the file is already there
+track = scan_file(Path("D:/Music/new.mp3"), 0)               # reads the tags; add_track assigns the id
+doc.add_track(track, playlists=[mix.persistent_id])         # ValueError if the file is already there
 
 doc.save("D:/MyLib-edited/iTunes Library.itl")
 ```
+
+`add_track` only writes the library: the audio file must already be where `track.location` says. Things to know:
+
+- If iTunes runs on another machine, give the path it will see: `scan_file(path, 0, location_map={"/mnt/nas/music": r"\\NAS\music"})`.
+- The `.itl` stores dates in local time, taken from the time zone of the process. On a server or in a container, set `TZ` to the zone of the machine that runs iTunes.
+- The XML export is not touched; iTunes writes it again the next time it saves the library.
+
+Close iTunes before saving: it keeps the library in memory and overwrites the file when it quits.
 
 Smart playlists can be added with their raw rule blobs (`smart_info=`, `smart_criteria=`, the same bytes as the XML `<data>` values); their rules are never re-encoded.
 

@@ -21,7 +21,7 @@ from .itl.document import ItlDocument
 from .itl.reader import read_itl
 from .itl.writer import itl_bytes, write_itl
 from .model import Library, Playlist, Track
-from .scanner import scan
+from .scanner import scan, scan_file
 from .xml_reader import read_xml
 from .xml_writer import write_xml
 
@@ -38,6 +38,7 @@ __all__ = [
     "read_itl",
     "read_xml",
     "scan",
+    "scan_file",
     "write_itl",
     "write_library",
     "write_xml",

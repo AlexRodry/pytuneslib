@@ -106,10 +106,12 @@ Pasa `music_folder=lib.music_folder` al reescribir una biblioteca que has leído
 
 ### Editar un .itl existente en su lugar
 
-`ItlDocument` solo cambia las listas de reproducción que tocas; todos los demás bytes de la biblioteca (pistas, recuentos de reproducción, carpetas, reglas de listas inteligentes, ajustes de vista) se escriben de vuelta tal cual los dejó iTunes. Guardar sin cambios produce un archivo idéntico.
+`ItlDocument` solo cambia las listas de reproducción que tocas y las pistas que añades; todos los demás bytes de la biblioteca (pistas, recuentos de reproducción, carpetas, reglas de listas inteligentes, ajustes de vista) se escriben de vuelta tal cual los dejó iTunes. Guardar sin cambios produce un archivo idéntico.
 
 ```python
-from pytuneslib import ItlDocument
+from pathlib import Path
+
+from pytuneslib import ItlDocument, scan_file
 
 doc = ItlDocument.open("D:/MyLib/iTunes Library.itl")
 lib = doc.library  # vista de solo lectura de la Library en su estado actual
@@ -122,8 +124,19 @@ doc.update_playlist(mix.persistent_id, name="Friday mix", track_ids=techno[:30])
 doc.update_playlist(mix.persistent_id, parent=None)        # mover al nivel superior
 doc.remove_playlist(folder.persistent_id)                   # recursive=True para carpetas no vacías
 
+track = scan_file(Path("D:/Music/new.mp3"), 0)               # lee las etiquetas; add_track asigna el id
+doc.add_track(track, playlists=[mix.persistent_id])         # ValueError si el archivo ya está
+
 doc.save("D:/MyLib-edited/iTunes Library.itl")
 ```
+
+`add_track` solo escribe la biblioteca: el archivo de audio ya debe estar donde dice `track.location`. Ten en cuenta:
+
+- Si iTunes está en otro equipo, indica la ruta que verá él: `scan_file(path, 0, location_map={"/mnt/nas/music": r"\\NAS\music"})`.
+- El `.itl` guarda las fechas en hora local, según la zona horaria del proceso. En un servidor o un contenedor, pon en `TZ` la zona del equipo donde está iTunes.
+- El XML exportado no se toca; iTunes lo vuelve a escribir la próxima vez que guarda la biblioteca.
+
+Cierra iTunes antes de guardar: mantiene la biblioteca en memoria y sobrescribe el archivo al salir.
 
 Las listas inteligentes se pueden añadir con sus blobs de reglas en bruto (`smart_info=`, `smart_criteria=`, los mismos bytes que los valores `<data>` del XML); sus reglas nunca se vuelven a codificar.
 

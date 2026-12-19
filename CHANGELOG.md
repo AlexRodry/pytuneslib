@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows
 - `ItlDocument.add_track`: add a track to an existing `.itl`, and to the playlists you choose. Existing
   tracks, albums, artists and untouched playlists keep their bytes; the track reuses the album and artist
   records already in the library (ignoring case, like iTunes) and gets free ids and string-pool ids.
+- `scan_file` is part of the public API.
 
 ## [0.2.0] - 2026-10-09
 

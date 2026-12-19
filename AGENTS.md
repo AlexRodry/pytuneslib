@@ -1,10 +1,12 @@
-# pytuneslib: convenciones
+# pytuneslib: repository conventions
 
-Librería Python sin dependencias pesadas que lee y escribe bibliotecas de iTunes (`.itl` y XML).
-Formato binario: `docs/FORMAT.md` y `docs/KNOWLEDGE.md`.
+General-purpose library to read and write iTunes libraries (`.itl` and XML). It must work for anyone's library:
+no paths, names or settings of a particular user. Binary format: `docs/FORMAT.md` and `docs/KNOWLEDGE.md`.
 
-- Nunca escribir en una biblioteca real: trabajar siempre sobre copias. `samples/` y `out/` están ignoradas por git.
-- `ItlDocument` conserva byte a byte lo que no se edita; todo cambio lleva un test que lo compruebe.
-- Código, comentarios y documentación del paquete en inglés; compatible con Python 3.10.
-- Tests: `python -m pytest -q`. Los que usan una muestra real se saltan si falta `samples/iTunes Library.itl`.
-- Finales de línea LF. Los cambios públicos se anotan en `CHANGELOG.md`.
+- Never write to a live library: work on copies. `samples/` and `out/` are ignored by git.
+- `ItlDocument` keeps every byte that was not edited; any change to it comes with a test that checks so.
+- Python 3.10+, no new runtime dependencies without discussion, LF line endings.
+- Code and docs in English; `README.es.md` is the Spanish translation of `README.md` and changes with it.
+- Tests: `python -m pytest -q`. Those that need a real library are skipped without `samples/iTunes Library.itl`.
+- Public changes go to `CHANGELOG.md`. The version is in `pyproject.toml` and `src/pytuneslib/__init__.py`;
+  pushing the tag `vX.Y.Z` from `main` uploads it to PyPI and creates the GitHub release.

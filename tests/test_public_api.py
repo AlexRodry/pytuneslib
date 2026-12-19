@@ -24,7 +24,7 @@ def _lib(n=3) -> Library:
 
 def test_all_exports_exist():
     assert all(hasattr(pytuneslib, n) for n in pytuneslib.__all__)
-    for n in ("build_library", "write_library", "scan", "read_xml", "write_xml", "read_itl",
+    for n in ("build_library", "write_library", "scan", "scan_file", "read_xml", "write_xml", "read_itl",
               "write_itl", "itl_bytes", "add_playlist", "Library", "Track", "Playlist"):
         assert n in pytuneslib.__all__
 
