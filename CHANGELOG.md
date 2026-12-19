@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-19
+
+### Added
+
+- `ItlDocument.add_track`: add a track to an existing `.itl`, and to the playlists you choose. Existing
+  tracks, albums, artists and untouched playlists keep their bytes; the track reuses the album and artist
+  records already in the library (ignoring case, like iTunes) and gets free ids and string-pool ids.
+
 ## [0.2.0] - 2026-10-09
 
 ### Added

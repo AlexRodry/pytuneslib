@@ -9,7 +9,7 @@ from pytuneslib import ItlDocument
 from pytuneslib.itl import chunks as C
 from pytuneslib.itl.crypto import decrypt_file
 from pytuneslib.itl.reader import parse_itl, read_itl
-from pytuneslib.itl.writer import itl_bytes
+from pytuneslib.itl.writer import _POOLS, itl_bytes
 from pytuneslib.model import Library, Playlist, Track
 
 SAMPLE_ITL = Path(__file__).resolve().parent.parent / "samples" / "iTunes Library.itl"
@@ -183,3 +183,77 @@ def test_sample_folder_rules_regenerate_byte_identical(sample_raw):
         assert sorted(criteria_children(f.smart_criteria)) == sorted(kids)
         assert folder_criteria(criteria_children(f.smart_criteria)) == f.smart_criteria
 
+
+
+def _new(**kw) -> Track:
+    base = dict(track_id=0, location=r"C:\M\new.mp3", name="New", artist="Hi-Lo", album="Zeta", size=9,
+                total_time=9, date_modified=D0, date_added=D0, kind="MPEG audio file")
+    return Track(**base | kw)
+
+
+def _check_add(raw: bytes, track: Track, playlist: str, new_albums: int, new_artists: int) -> None:
+    old, doc = parse_itl(raw), ItlDocument(raw)
+    added = doc.add_track(track, playlists=[playlist])
+    out = doc.to_bytes()
+    itl, lib = parse_itl(out), read_itl_bytes(out)
+    for typ, tag, extra in ((C.SEC_TRACKS, "htim", 1), (C.SEC_ALBUMS, "haim", new_albums),
+                            (C.SEC_ARTISTS, "hiim", new_artists)):
+        a, b = old.section(typ).items(tag), itl.section(typ).items(tag)
+        assert len(b) == len(a) + extra
+        assert [_bytes(c) for c in b[:len(a)]] == [_bytes(c) for c in a]
+    same = _sections(raw).keys() - {C.SEC_TRACKS, C.SEC_ALBUMS, C.SEC_ARTISTS, C.SEC_PLAYLISTS}
+    assert {k: _sections(out)[k] for k in same} == {k: _sections(raw)[k] for k in same}
+    assert out[:0x44] == raw[:8] + out[8:12] + raw[12:0x44]  # only the file length
+    for offset, typ, tag in ((0x44, C.SEC_TRACKS, "htim"), (0x4C, C.SEC_ALBUMS, "haim"),
+                             (0x54, C.SEC_ARTISTS, "hiim")):
+        n = len(itl.section(typ).items(tag))
+        assert int.from_bytes(itl.header[offset:offset + 4], "big") == n
+        assert itl.section(C.SEC_HDFM).chunks[0].u32(offset) == n
+    assert [t for t in lib.tracks if t.persistent_id == track.persistent_id] == [added]
+    touched = {p.persistent_id for p in lib.playlists if added.track_id in p.track_ids}
+    assert touched == {playlist} | {p.persistent_id for p in lib.playlists
+                                    if p.master or p.distinguished_kind in (4, 65)}
+    before = _hpims(raw)
+    assert all(b == before[pid] for pid, b in _hpims(out).items() if pid not in touched)
+    # a string-pool id names one string only, or iTunes shows another record's artist/album
+    pools: dict[tuple, set] = {}
+    for typ, owner in ((C.SEC_TRACKS, "htim"), (C.SEC_ALBUMS, "haim"), (C.SEC_ARTISTS, "hiim")):
+        for k in (k for c in itl.section(typ).chunks for k in c.kids("hohm")):
+            if k.hohm_type not in (11, 13) and (s := C.hohm_string(k)) is not None:
+                pool = _POOLS.get(k.hohm_type, f"{owner}:{k.hohm_type}")
+                pools.setdefault((pool, k.u32(16)), set()).add(s)
+    assert all(len(v) == 1 for v in pools.values())
+    ids = [c.u32(0x10) for s in itl.sections for c in s.chunks or [] if c.tag in ("htim", "haim", "hiim")]
+    assert len(ids) == len(set(ids))
+
+
+def _bytes(c: C.Chunk) -> bytes:
+    return bytes(c.head) + b"".join(bytes(k.head) for k in c.children)
+
+
+def test_add_track_reuses_album_and_artist_ignoring_case():
+    doc = ItlDocument(_raw())
+    doc.add_track(_new(artist="HI-LO", album="ZETA", location=r"C:\M\a.mp3"))
+    raw = doc.to_bytes()
+    _check_add(raw, _new(), "00000000000000C2", 0, 0)
+    _check_add(raw, _new(artist="Otro", album="Distinto"), "00000000000000C2", 1, 1)
+
+
+def test_add_track_rejects_duplicates_and_special_playlists():
+    doc = ItlDocument(_raw())
+    added = doc.add_track(_new())
+    for bad in (_new(location=r"c:\m\NEW.mp3"), _new(location=r"C:\M\b.mp3", persistent_id=added.persistent_id)):
+        with pytest.raises(ValueError):
+            doc.add_track(bad)
+    with pytest.raises(ValueError):
+        doc.add_track(_new(location=r"C:\M\c.mp3"), playlists=["00000000000000F0"])
+    assert len(doc.library.tracks) == 5
+
+
+def test_sample_add_track(sample_raw):
+    lib = read_itl_bytes(sample_raw)
+    target = next(p for p in lib.playlists if not (p.master or p.folder or p.smart or p.distinguished_kind))
+    known = next(t for t in lib.tracks if t.album and t.album_artist)
+    _check_add(sample_raw, _new(artist=known.artist, album_artist=known.album_artist, album=known.album,
+                                compilation=known.compilation), target.persistent_id, 0, 0)
+    _check_add(sample_raw, _new(artist="Ártista nunca visto", album="Álbum 例"), target.persistent_id, 1, 1)

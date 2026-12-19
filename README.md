@@ -106,10 +106,13 @@ Pass `music_folder=lib.music_folder` when rewriting a library you read, so the M
 
 ### Edit an existing .itl in place
 
-`ItlDocument` changes only the playlists you touch; every other byte of the library (tracks, play counts, folders, smart rules, view settings) is written back exactly as iTunes left it. Saving without edits produces an identical file.
+`ItlDocument` changes only the playlists you touch and the tracks you add; every other byte of the library (tracks, play counts, folders, smart rules, view settings) is written back exactly as iTunes left it. Saving without edits produces an identical file.
 
 ```python
+from pathlib import Path
+
 from pytuneslib import ItlDocument
+from pytuneslib.scanner import scan_file
 
 doc = ItlDocument.open("D:/MyLib/iTunes Library.itl")
 lib = doc.library  # read-only Library view of the current state
@@ -121,6 +124,9 @@ mix = doc.add_playlist("Friday", techno, parent=folder.persistent_id)
 doc.update_playlist(mix.persistent_id, name="Friday mix", track_ids=techno[:30])
 doc.update_playlist(mix.persistent_id, parent=None)        # move to the top level
 doc.remove_playlist(folder.persistent_id)                   # recursive=True for non-empty folders
+
+track = scan_file(Path("D:/Music/new.mp3"), 0)               # from pytuneslib.scanner
+doc.add_track(track, playlists=[mix.persistent_id])         # fails if the file is already there
 
 doc.save("D:/MyLib-edited/iTunes Library.itl")
 ```

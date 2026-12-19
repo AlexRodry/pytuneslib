@@ -1,4 +1,4 @@
-"""Edit an existing iTunes .itl in place: only touched playlists are re-encoded.
+"""Edit an existing iTunes .itl in place: only touched playlists and added tracks are encoded.
 
     doc = ItlDocument.open("iTunes Library.itl")
     folder = doc.add_playlist("Sets", folder=True)
@@ -14,22 +14,53 @@ the header playlist count are recomputed. Saving without edits writes the origin
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import struct
 from datetime import datetime, timezone
 from pathlib import Path
 
 from ..limits import clamp_text
-from ..model import Library, Playlist, new_persistent_id
+from ..model import Library, Playlist, Track, new_persistent_id
 from . import chunks as C
 from .folders import FOLDER_SMART_INFO, folder_criteria
 from .reader import (
-    HDFM_PLAYLIST_COUNT, I_ITEM_ID, I_TRACK_ID, P, S_PLAYLIST_NAME, S_SMART_CRITERIA, S_SMART_INFO,
+    HDFM_ALBUM_COUNT, HDFM_ARTIST_COUNT, HDFM_PLAYLIST_COUNT, HDFM_TRACK_COUNT, I_ITEM_ID, I_TRACK_ID, P, S_PLAYLIST_NAME, S_SMART_CRITERIA, S_SMART_INFO,
     SMART_DATA, T, ItlFile, parse_itl, pid_from_bytes, playlist_from_chunk, to_library,
+    track_from_chunk,
 )
-from .writer import HPTM_ITEM_PID, _Builder, _is_real_itunes_dir, _rand_pid, _smart_hohm
+from .writer import (
+    _FIXED, _POOLS, _UNIQUE, HPTM_ITEM_PID, _album_artist_key, _Builder, _Interner, _is_real_itunes_dir, _nfc,
+    _rand_pid, _smart_hohm,
+)
 
 PathLike = str | os.PathLike
+# built-in smart playlists that list every local song: 4 Music, 65 its "Downloaded" view
+_ALL_MUSIC_KINDS = {4, 65}
+
+
+class _SeededInterner(_Interner):
+    """String-pool ids already used by a library; new strings get ids above them (pools have gaps)."""
+
+    def __init__(self, sections: dict[str, list[C.Chunk]]):
+        super().__init__()
+        for owner, chunks in sections.items():
+            for k in (k for c in chunks for k in c.kids("hohm")):
+                htype, text = k.hohm_type, C.hohm_string(k)
+                if text is None or htype in _FIXED:
+                    continue
+                if htype in _UNIQUE:
+                    self.counters[htype] = max(self.counters.get(htype, 0), k.u32(16))
+                else:
+                    self.pools.setdefault(_POOLS.get(htype, f"{owner}:{htype}"), {})[text] = k.u32(16)
+
+    def __call__(self, owner: str, htype: int, text: str) -> int:
+        if htype in _FIXED or htype in _UNIQUE:
+            return super().__call__(owner, htype, text)
+        table = self.pools.setdefault(_POOLS.get(htype, f"{owner}:{htype}"), {})
+        if text not in table:
+            table[text] = max(table.values(), default=0) + 1
+        return table[text]
 
 
 class ItlDocument:
@@ -39,6 +70,7 @@ class ItlDocument:
         self._raw = raw
         self.itl: ItlFile = parse_itl(raw)
         self._edited = False
+        self._tracks_added = False
         self._library: Library | None = None
         self._next_id = self._max_id() + 1
 
@@ -61,6 +93,52 @@ class ItlDocument:
         return playlist_from_chunk(self._chunk(persistent_id))
 
     # -- edits ------------------------------------------------------------------------------
+    def add_track(self, track: Track, *, playlists=()) -> Track:
+        """Add a track to the library and to the given playlists (persistent ids). Returns it.
+
+        `track.track_id` is ignored: a free id is assigned. The track joins the master playlist and
+        the built-in Music ones, and shares the album/artist records of the tracks already there."""
+        text = {f.name: _nfc(v) for f in dataclasses.fields(track)
+                if f.name != "location" and isinstance(v := getattr(track, f.name), str)}
+        t = dataclasses.replace(track, **text, track_id=self._next_id)
+        pid = t.persistent_id.upper()
+        targets = [self._chunk(p) for p in playlists]
+        if any(c.head[P["master"]] or c.head[P["folder"]] or c.head[P["distinguished_kind"]] for c in targets):
+            raise ValueError("tracks can only be added to regular playlists")
+        if not t.location:
+            raise ValueError("a track needs a location")
+        for other in self.library.tracks:
+            if other.persistent_id == pid:
+                raise ValueError(f"persistent id already used: {pid}")
+            if other.location.lower() == t.location.lower():
+                raise ValueError(f"location already in library: {t.location}")
+        tracks, albums, artists = (self._section(s) for s in (C.SEC_TRACKS, C.SEC_ALBUMS, C.SEC_ARTISTS))
+
+        b = _Builder(Library(date=datetime.now(timezone.utc)), "iTunes Library")
+        b.next_id = self._next_id + 2  # a track takes two ids
+        b.intern = _SeededInterner({"htim": tracks.items("htim"), "haim": albums.items("haim"),
+                                    "hiim": artists.items("hiim")})
+        album, artist = self._album_and_artist(t, albums, artists)
+        if album is not None:
+            b.albums[(t.album or "", _album_artist_key(t), t.compilation)] = album
+        if artist is not None:
+            b.artists[_album_artist_key(t)] = artist
+        chunk = b.track(t)
+        self._next_id = b.next_id
+        tracks.chunks.append(chunk)
+        if album is None:
+            albums.chunks += b.albums.values()
+        if artist is None:
+            artists.chunks += b.artists.values()
+        builtin = [c for c in self._hpims()
+                   if c.head[P["master"]] or c.head[P["distinguished_kind"]] in _ALL_MUSIC_KINDS]
+        for c in builtin + targets:
+            c.children.append(self._new_item(t.track_id))
+            c.set_u32(P["item_count"], len(c.kids("hptm")))
+        self._tracks_added = True
+        self._touch()
+        return track_from_chunk(chunk)
+
     def add_playlist(self, name: str, track_ids=(), *, parent: str | None = None, folder: bool = False,
                      smart_info: bytes | None = None, smart_criteria: bytes | None = None,
                      persistent_id: str | None = None) -> Playlist:
@@ -140,11 +218,16 @@ class ItlDocument:
     def to_bytes(self) -> bytes:
         if not self._edited:
             return self._raw
-        n = len(self._hpims())
-        struct.pack_into(">I", self.itl.header, HDFM_PLAYLIST_COUNT, n)
+        counts = {HDFM_PLAYLIST_COUNT: len(self._hpims())}
+        if self._tracks_added:
+            counts |= {HDFM_TRACK_COUNT: len(self._tracks()),
+                       HDFM_ALBUM_COUNT: len(self._section(C.SEC_ALBUMS).items("haim")),
+                       HDFM_ARTIST_COUNT: len(self._section(C.SEC_ARTISTS).items("hiim"))}
         inner = self.itl.section(C.SEC_HDFM)
-        if inner is not None and inner.chunks:
-            inner.chunks[0].set_u32(HDFM_PLAYLIST_COUNT, n)
+        for offset, n in counts.items():
+            struct.pack_into(">I", self.itl.header, offset, n)
+            if inner is not None and inner.chunks:
+                inner.chunks[0].set_u32(offset, n)
         return self.itl.to_bytes()
 
     def save(self, path: PathLike) -> Path:
@@ -160,11 +243,30 @@ class ItlDocument:
         self._edited = True
         self._library = None
 
-    def _playlists_section(self) -> C.Section:
-        s = self.itl.section(C.SEC_PLAYLISTS)
-        if s is None:
-            raise ValueError("library has no playlist section")
+    def _section(self, sec_type: int) -> C.Section:
+        s = self.itl.section(sec_type)
+        if s is None or s.chunks is None:
+            raise ValueError(f"library has no section {sec_type}")
         return s
+
+    def _playlists_section(self) -> C.Section:
+        return self._section(C.SEC_PLAYLISTS)
+
+    def _album_and_artist(self, t: Track, albums: C.Section, artists: C.Section,
+                          ) -> tuple[C.Chunk | None, C.Chunk | None]:
+        """Records of an existing track with the same album / album artist. Like iTunes, ignores case
+        ("HI-LO" and "Hi-Lo" are one artist) and never merges tracks without any artist."""
+        who = _album_artist_key(t).lower()
+        key = ((t.album or "").lower(), who, t.compilation)
+        album_id = artist_id = None
+        for c, other in zip(self._tracks(), self.library.tracks):
+            other_who = _album_artist_key(other).lower()
+            if who and other_who == who:
+                artist_id = c.u32(T["artist_id"])
+            if any(key[:2]) and ((other.album or "").lower(), other_who, other.compilation) == key:
+                album_id = c.u32(T["album_id"])
+        return (next((c for c in albums.items("haim") if c.u32(0x10) == album_id), None),
+                next((c for c in artists.items("hiim") if c.u32(0x10) == artist_id), None))
 
     def _hpims(self) -> list[C.Chunk]:
         return self._playlists_section().items("hpim")
